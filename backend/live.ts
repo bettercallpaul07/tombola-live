@@ -1,31 +1,57 @@
 import { z } from 'zod'
 const id = z.string().uuid()
-const index = z.number().int().min(0).max(5)
+const limit = 90
+const index = z
+  .number()
+  .int()
+  .min(0)
+  .max(limit - 1)
+const price = z.number().int().min(0).max(999999)
+
 const game = z
   .object({
-    names: z.array(z.string().max(24)).length(6),
-    cards: z.array(z.number().int().min(0).max(99)).length(6),
-    board: z.number().int().min(-1).max(5),
+    names: z.array(z.string().max(24)).min(2).max(limit),
+    cards: z.array(z.number().int().min(0).max(99)).min(2).max(limit),
+    board: z
+      .number()
+      .int()
+      .min(-1)
+      .max(limit - 1),
+    cardPrice: price.optional(),
+    boardPrice: price.optional(),
+    host: index.optional(),
+    custom: z.boolean().optional(),
     active: z.boolean(),
     wins: z
       .array(
         z
           .array(index)
-          .max(6)
+          .max(limit)
           .refine((a) => a.length === new Set(a).size),
       )
       .length(5),
-    amounts: z.array(z.number().int().min(0).max(60000)).length(5).nullable(),
+    amounts: z
+      .array(z.number().int().min(0).max(9000000000))
+      .length(5)
+      .nullable(),
     date: z.string().max(60).optional(),
     session: z.number().int().positive().optional(),
   })
-  .refine(
-    (g) =>
-      !g.active ||
-      (g.amounts &&
-        g.amounts.reduce((a, b) => a + b, 0) ===
-          100 * (g.cards.reduce((a, b) => a + b, 0) + (g.board >= 0 ? 6 : 0))),
-  )
+  .refine((g) => {
+    const n = g.names.length
+    if (
+      g.cards.length !== n ||
+      g.board >= n ||
+      (g.host ?? 0) >= n ||
+      g.wins.some((w) => w.some((i) => i >= n))
+    )
+      return false
+    if (!g.active) return true
+    const total =
+      (g.cardPrice ?? 100) * g.cards.reduce((a, b) => a + b, 0) +
+      (g.board >= 0 ? (g.boardPrice ?? 600) : 0)
+    return g.amounts !== null && g.amounts.reduce((a, b) => a + b, 0) === total
+  })
 const state = z.object({
   game,
   past: z.array(game).max(350),
