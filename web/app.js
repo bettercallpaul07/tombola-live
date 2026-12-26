@@ -33,14 +33,18 @@ function roster() {
   const names = new URLSearchParams(location.hash.slice(1))
     .get('tavolo')
     ?.split(',')
-  return names?.length === 6
+  return names?.length >= 2 && names.length <= 90
     ? names.map((n) => n.slice(0, 24))
     : Array(6).fill('')
 }
-const fresh = () => ({
-  names: roster(),
-  cards: [0, 1, 1, 1, 1, 1],
+const fresh = (names = roster()) => ({
+  names,
+  cards: names.map((_, i) => (i ? 1 : 0)),
   board: 0,
+  cardPrice: 100,
+  boardPrice: 600,
+  host: 0,
+  custom: false,
   active: false,
   wins: labels.map(() => []),
   amounts: null,
@@ -49,7 +53,8 @@ const params = new URLSearchParams(location.hash.slice(1))
 const view = params.get('live')
 const adminKey = (id) => 'tombola.admin.' + id
 function savedManager() {
-  if (!view || params.get('io') !== '5') return null
+  if (!view || (params.get('admin') !== '1' && params.get('io') !== '5'))
+    return null
   try {
     const saved = localStorage.getItem(adminKey(view))
     if (saved && saved.startsWith(view + '.')) return saved
@@ -71,7 +76,9 @@ const key =
   'tombola.sei.2' +
   (manage || view || params.has('risultati')
     ? '.' + (manage || view || 'import')
-    : '')
+    : /^[a-f0-9-]{36}$/.test(params.get('nuovo') || '')
+      ? '.table.' + params.get('nuovo')
+      : '')
 let data = { game: fresh(), past: [] },
   historyOpen = false
 
@@ -98,8 +105,33 @@ function save() {
   queueSave()
 }
 const nameOf = (g, i) => g.names[i].trim() || 'Giocatore ' + (i + 1)
-const total = (g) => 100 * (sum(g.cards) + (g.board >= 0 ? 6 : 0))
-const cost = (g, i) => 100 * (g.cards[i] + (g.board === i ? 6 : 0))
+const limit = 90
+const cardPrice = (g) => g.cardPrice ?? 100
+const boardPrice = (g) => g.boardPrice ?? 600
+// Older tables highlighted the fifth seat. Permissions always require the secret.
+const hostOf = (g) => g.host ?? Math.min(4, g.names.length - 1)
+const total = (g) =>
+  cardPrice(g) * sum(g.cards) + (g.board >= 0 ? boardPrice(g) : 0)
+const cost = (g, i) =>
+  cardPrice(g) * g.cards[i] + (g.board === i ? boardPrice(g) : 0)
+const enabled = (g, p) => !g.amounts || g.amounts[p] > 0 || !sum(g.amounts)
+const nextAward = (g) => g.wins.findIndex((w, p) => enabled(g, p) && !w.length)
+function nextTable(g) {
+  return {
+    ...fresh(),
+    names: [...g.names],
+    cards: [...g.cards],
+    board: g.board,
+    cardPrice: cardPrice(g),
+    boardPrice: boardPrice(g),
+    host: hostOf(g),
+    custom: !!g.custom,
+    amounts: g.custom && g.amounts ? [...g.amounts] : null,
+  }
+}
+function separateTable() {
+  location.href = urlFor('nuovo', crypto.randomUUID())
+}
 const colors = [
   ['#fbe1d8', '#a53122'],
   ['#e1ede1', '#236443'],
@@ -111,9 +143,9 @@ const colors = [
 function chip(i, label = i + 1) {
   return (
     '<span class="chip" style="--bg:' +
-    colors[i][0] +
+    colors[i % colors.length][0] +
     ';--fg:' +
-    colors[i][1] +
+    colors[i % colors.length][1] +
     '">' +
     label +
     '</span>'
@@ -128,21 +160,22 @@ function split(g, p, i) {
 }
 function prizeList(g) {
   return labels
-    .map(
-      (l, p) =>
-        '<div class="line between stack"><div class="grow"><b>' +
-        l +
-        '</b><small>' +
-        g.wins[p]
-          .map(
-            (i) =>
-              esc(nameOf(g, i)) +
-              (g.wins[p].length > 1 ? ' · ' + euro(split(g, p, i)) : ''),
-          )
-          .join('<br>') +
-        '</small></div><b>' +
-        euro(g.amounts[p]) +
-        '</b></div>',
+    .map((l, p) =>
+      !enabled(g, p)
+        ? ''
+        : '<div class="line between stack"><div class="grow"><b>' +
+          l +
+          '</b><small>' +
+          g.wins[p]
+            .map(
+              (i) =>
+                esc(nameOf(g, i)) +
+                (g.wins[p].length > 1 ? ' · ' + euro(split(g, p, i)) : ''),
+            )
+            .join('<br>') +
+          '</small></div><b>' +
+          euro(g.amounts[p]) +
+          '</b></div>',
     )
     .join('')
 }
@@ -281,12 +314,7 @@ function applyReset(night) {
   if (viewer || !ready || conflict || !modal.open) return
   const g = data.game
   if (night) {
-    data.game = {
-      ...fresh(),
-      names: [...g.names],
-      cards: [...g.cards],
-      board: g.board,
-    }
+    data.game = nextTable(g)
     data.session++
     showing = data.session
   } else {
@@ -342,7 +370,7 @@ function recap(h) {
   if (latest)
     html +=
       '<button class="primary" onclick="go(0)">' +
-      (g.active || g.amounts ? 'Riprendi' : 'Prepara') +
+      (g.active || g.wins.some((w) => w.length) ? 'Riprendi' : 'Prepara') +
       ' partita ' +
       (h.length + 1) +
       '</button>'
@@ -377,13 +405,13 @@ function recap(h) {
             )
             .join('<br>') +
           '</div>' +
-          (latest && i === 0 && !g.active && !g.amounts
+          (latest && i === 0 && !g.active && !g.wins.some((w) => w.length)
             ? '<button class="text" onclick="reopen()">Riapri partita</button>'
             : '') +
           '</details>',
       )
       .join('')
-  if (latest && !g.active && !g.amounts)
+  if (latest && !g.active && !g.wins.some((w) => w.length))
     html +=
       '<button class="text" style="margin:18px auto" onclick="newSession()">Inizia una nuova serata</button>'
   return html
@@ -398,10 +426,10 @@ try {
 function currentSeat() {
   if (!viewer) return -1
   const seat = params.get('io')
-  if (seat !== null && /^[1-6]$/.test(seat)) return Number(seat) - 1
+  if (seat !== null && /^[1-9]\d?$/.test(seat)) return Number(seat) - 1
   try {
     const saved = localStorage.getItem('tombola.seat.' + view)
-    if (saved !== null && /^[0-5]$/.test(saved)) return Number(saved)
+    if (saved !== null && /^\d{1,2}$/.test(saved)) return Number(saved)
   } catch {}
   return -1
 }
@@ -441,22 +469,19 @@ function selectSeat(i) {
     '',
     i < 0 ? urlFor('live', view) : personUrl(view, i),
   )
-  if (i === 4 && savedManager()) {
-    location.reload()
-    return
-  }
   modal.close()
   render()
 }
 function identify() {
   if (!viewer) {
-    adminSeat = room && ready ? 4 : -1
+    adminSeat = ready && (room || data.game.active) ? hostOf(data.game) : -1
     if (adminSeat < 0) {
       $('#personal').innerHTML = ''
       return
     }
     seat = adminSeat
   }
+  if (seat >= data.game.names.length) seat = -1
   const selected = seat >= 0 ? nameOf(data.game, seat) : ''
   if (selected) favorite = selected
   else favorite = ''
@@ -602,12 +627,12 @@ function refreshScores() {
   if (g && $('#scores')) $('#scores').innerHTML = balanceTable(g, h)
 }
 function boardView(g, h, closed = false) {
-  const next = g.wins.findIndex((w) => !w.length),
-    won = g.wins.filter((w) => w.length).length
+  const next = nextAward(g)
   const top =
     next < 0 ? 'Partita conclusa' : labels[next] + ' · ' + euro(g.amounts[next])
   const rows = labels
     .map((label, i) => {
+      if (!enabled(g, i)) return ''
       const winners = g.wins[i],
         isNext = next === i
       const labelRight = winners.length
@@ -671,7 +696,7 @@ function boardView(g, h, closed = false) {
       ? '<button class="primary" onclick="finish()">Concludi e salva partita</button>'
       : '') +
     (!viewer
-      ? '<div class="between tools"><button class="text" onclick="amounts()">Modifica premi</button><button class="text" onclick="setup()">Modifica tavolo</button></div>'
+      ? '<div class="between tools"><button class="text" onclick="amounts()">Modifica premi</button><button class="text" onclick="setup()">Tavolo e costi</button></div>'
       : '') +
     '</div><div id="scores">' +
     balanceTable(g, h) +
@@ -681,6 +706,9 @@ function boardView(g, h, closed = false) {
         ? '<button class="primary" onclick="go(1)">Vedi chi paga chi</button>'
         : ''
       : '<button class="text" onclick="explain()">Come si calcolano i premi?</button>') +
+    (viewer
+      ? '<button class="text own" onclick="separateTable()">Crea il tuo tavolo</button>'
+      : '') +
     '</section>'
   )
 }
@@ -722,7 +750,10 @@ function render() {
         ' · ' +
         g.wins.filter((w) => w.length).length +
         ' di 5 premi'
-      : '1 € a cartella &nbsp; · &nbsp; 6 € il cartellone') +
+      : euro(cardPrice(g)) +
+        ' a cartella · ' +
+        euro(boardPrice(g)) +
+        ' il cartellone') +
     '</div></div>' +
     $('#art').innerHTML +
     '</div>'
@@ -792,10 +823,13 @@ function expected(g) {
     return e
   })
 }
+function rounding(t) {
+  return t >= 1000 && t % 50 === 0 ? 50 : t >= 100 && t % 5 === 0 ? 5 : 1
+}
 function allocation(g) {
   const e = expected(g),
     t = total(g),
-    step = t >= 1000 ? 50 : 5
+    step = rounding(t)
   const share = e.map((x) => ((t / step) * x) / sum(e)),
     units = share.map(Math.floor)
   const order = share
@@ -824,8 +858,8 @@ function explain() {
         )
         .join('') +
       '</div><p class="sub">Quote arrotondate a ' +
-      (total(g) >= 1000 ? '50' : '5') +
-      ' centesimi, mantenendo il totale di ' +
+      euro(rounding(total(g))) +
+      ', mantenendo il totale di ' +
       euro(total(g)) +
       '.</p><button class="primary" onclick="modal.close()">Ho capito</button>',
   )
@@ -838,7 +872,21 @@ function go(i) {
 }
 function setupControls(g, n) {
   return (
-    heading('Cartelle', '<small>Partita ' + n + '</small>') +
+    heading('Il tuo tavolo', '<small>Partita ' + n + '</small>') +
+    '<div class="settings-grid"><button onclick="settings()"><b>Giocatori e costi</b><span>' +
+    g.names.length +
+    ' persone · ' +
+    euro(cardPrice(g)) +
+    ' / cartella</span></button>' +
+    '<button onclick="amounts()"><b>Premi</b><span>' +
+    (g.custom
+      ? sum(g.amounts) === total(g)
+        ? 'Personalizzati'
+        : 'Da aggiornare'
+      : 'Automatici') +
+    ' · ' +
+    euro(total(g)) +
+    '</span></button></div>' +
     '<button class="change-board" onclick="pickBoard()">' +
     icon('board') +
     '<span class="grow" id="owner"></span><b>Cambia</b></button>' +
@@ -878,22 +926,27 @@ function setupControls(g, n) {
       .join('') +
     '</div>' +
     '<div class="start-wrap"><button class="primary" onclick="start()">' +
-    (g.amounts ? 'Riprendi partita' : 'Inizia partita') +
+    (g.wins.some((w) => w.length) ? 'Riprendi partita' : 'Inizia partita') +
     ' · ' +
     euro(total(g)) +
-    '</button></div>'
+    '</button></div>' +
+    '<button class="text own" onclick="separateTable()">Crea un altro tavolo</button>'
   )
 }
 function owner() {
   let g = data.game
   $('#owner').textContent =
-    g.board < 0 ? 'Assegna cartellone' : 'Cartellone · ' + nameOf(g, g.board)
+    g.board < 0
+      ? 'Assegna cartellone'
+      : 'Cartellone · ' + nameOf(g, g.board) + ' · ' + euro(boardPrice(g))
 }
 function pickBoard() {
   const g = data.game
   pop(
     'Chi ha il cartellone?',
-    '<p class="sub">Il cartellone costa 6 €.</p><div class="pick-grid">' +
+    '<p class="sub">Il cartellone costa ' +
+      euro(boardPrice(g)) +
+      '.</p><div class="pick-grid">' +
       g.names
         .map(
           (_, i) =>
@@ -921,9 +974,11 @@ function rename(i, v) {
   data.game.names[i] = v
   save()
   owner()
+  if (room) identify()
 }
 function change(i, n) {
   const g = data.game
+  if (!g.custom) g.amounts = null
   g.cards[i] = Math.max(0, Math.min(99, g.cards[i] + n))
   save()
   render()
@@ -931,6 +986,7 @@ function change(i, n) {
 function board(i) {
   const g = data.game,
     old = g.board
+  if (!g.custom) g.amounts = null
   if (old === i) {
     g.board = -1
   } else {
@@ -951,10 +1007,19 @@ function setup() {
 function start() {
   const g = data.game,
     t = total(g)
-  if (!t) return alert('Aggiungi almeno una cartella o il cartellone.')
-  if (new Set(g.names.map((_, i) => nameOf(g, i).toLowerCase())).size !== 6)
+  if (!sum(g.cards) && g.board < 0)
+    return alert('Aggiungi almeno una cartella o il cartellone.')
+  if (
+    new Set(g.names.map((_, i) => nameOf(g, i).toLowerCase())).size !==
+    g.names.length
+  )
     return alert('Usa un nome diverso per ogni giocatore.')
-  if (!g.amounts || sum(g.amounts) !== t) g.amounts = allocation(g)
+  if (g.custom && g.amounts && sum(g.amounts) !== t) return amounts()
+  if (!g.amounts || sum(g.amounts) !== t) {
+    const a = allocation(g)
+    if (t && a.some((v, i) => !v && g.wins[i].length)) return amounts()
+    g.amounts = a
+  }
   g.active = true
   save()
   go(0)
@@ -1017,48 +1082,165 @@ function assign() {
   save()
   render()
 }
+function moneyField(label, cents, id, update = '') {
+  return `<label class="line between cash">${label}<span><input id="${id}" aria-label="${label}" type="text" inputmode="decimal" autocomplete="off" maxlength="12" required value="${(cents / 100).toFixed(2).replace('.', ',')}" onfocus="this.select()" oninput="${update}"> €</span></label>`
+}
+function cents(value) {
+  const match = /^(\d+)(?:[,.](\d{0,2}))?$/.exec(value.trim())
+  if (!match) return NaN
+  const n = Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0'))
+  return Number.isSafeInteger(n) ? n : NaN
+}
+function settings() {
+  const g = data.game
+  pop(
+    'Giocatori e costi',
+    `<form onsubmit="changeSettings(event)">
+    <div class="panel prefs">
+      <label class="line between" for="count">Giocatori<span class="step"><button type="button" aria-label="Meno giocatori" onclick="resizePreview(-1)">−</button><input id="count" aria-label="Numero giocatori" inputmode="numeric" type="number" min="2" max="${limit}" required value="${g.names.length}" oninput="resizePreview(0)"><button type="button" aria-label="Più giocatori" onclick="resizePreview(1)">+</button></span></label>
+      ${moneyField('Cartella', cardPrice(g), 'perCard', 'previewPot()')}
+      ${moneyField('Cartellone', boardPrice(g), 'perBoard', 'previewPot()')}
+      <label class="line between">Il tuo saldo<select id="host" aria-label="Il tuo saldo"></select></label>
+    </div>
+    <p class="sub" id="sizeNote"></p>
+    <p class="price-summary" id="preview" aria-live="polite"></p>
+    <button class="primary" id="accept">Salva impostazioni</button>
+    </form>`,
+  )
+  resizePreview(0, hostOf(g))
+}
+function resizePreview(delta, prev = Number($('#host').value)) {
+  const field = $('#count'),
+    g = data.game
+  if (delta)
+    field.value = Math.max(
+      2,
+      Math.min(limit, (field.valueAsNumber || g.names.length) + delta),
+    )
+  const n = field.valueAsNumber
+  if (!field.checkValidity()) return previewPot()
+  $('#host').innerHTML = Array.from(
+    { length: n },
+    (_, i) =>
+      `<option value="${i}">${i < g.names.length ? esc(nameOf(g, i)) : 'Giocatore ' + (i + 1)}</option>`,
+  ).join('')
+  $('#host').value = String(prev < n ? prev : 0)
+  $('#sizeNote').textContent =
+    n < g.names.length
+      ? 'Escono da questa partita: ' +
+        g.names
+          .slice(n)
+          .map((_, i) => nameOf(g, n + i))
+          .join(', ') +
+        '.'
+      : 'Da 2 a ' +
+        limit +
+        ' giocatori. Puoi cambiare i nomi al tavolo. Solo chi ha il link di gestione può segnare i premi.'
+  previewPot()
+}
+function previewPot() {
+  const g = data.game,
+    n = $('#count').valueAsNumber,
+    card = cents($('#perCard').value),
+    board = cents($('#perBoard').value)
+  let msg = ''
+  if (!$('#count').checkValidity())
+    msg = 'Scegli da 2 a ' + limit + ' giocatori.'
+  else if (![card, board].every((x) => x >= 0 && x <= 999999))
+    msg = 'Inserisci prezzi da 0 a 9.999,99 € con massimo due decimali.'
+  else if (g.wins.some((w) => w.some((i) => i >= n)))
+    msg = 'Prima rimuovi i premi dei giocatori in uscita.'
+  const t =
+    (sum(g.cards.slice(0, n)) + Math.max(0, n - g.names.length)) * card +
+    (g.board >= 0 && g.board < n ? board : 0)
+  $('#preview').textContent = msg || 'Montepremi · ' + euro(t)
+  $('#accept').disabled = !!msg
+  return !msg
+}
+function changeSettings(e) {
+  e.preventDefault()
+  if (viewer || !previewPot()) return
+  const n = $('#count').valueAsNumber,
+    g = data.game
+  const previous = total(g),
+    oldBoard = g.board,
+    count = sum(g.cards)
+  g.names = Array.from({ length: n }, (_, i) => g.names[i] ?? '')
+  g.cards = Array.from({ length: n }, (_, i) => g.cards[i] ?? 1)
+  if (g.board >= n) g.board = -1
+  g.host = Number($('#host').value)
+  g.cardPrice = cents($('#perCard').value)
+  g.boardPrice = cents($('#perBoard').value)
+  if (
+    !g.custom &&
+    (total(g) !== previous || oldBoard !== g.board || sum(g.cards) !== count)
+  )
+    g.amounts = null
+  modal.close()
+  save()
+  render()
+}
 function amounts() {
+  const g = data.game,
+    t = total(g)
+  const values = g.amounts || allocation(g)
   pop(
     'Dividi il montepremi',
-    '<p class="sub">Totale disponibile · ' +
-      euro(total(data.game)) +
-      '</p><form onsubmit="applyAmounts(event)"><div class="panel">' +
-      labels
-        .map(
-          (l, p) =>
-            '<label class="line between">' +
-            l +
-            '<span><input aria-label="' +
-            l +
-            '" type="number" step=".01" min="0" required inputmode="decimal" value="' +
-            data.game.amounts[p] / 100 +
-            '" oninput="balance()"> €</span></label>',
-        )
-        .join('') +
-      '</div><p class="sub" id="diff"></p><button class="primary" id="ok">Salva importi</button></form>',
+    `<p class="sub">Disponibili <b>${euro(t)}</b>. ${t ? 'Metti 0 per saltare un premio.' : 'Si gioca senza quote, con tutti e cinque i premi.'}</p>
+    <form onsubmit="applyAmounts(event)"><div class="panel">
+    ${labels.map((l, i) => moneyField(l, values[i], 'amount' + i, 'balance()')).join('')}</div>
+    <p class="price-summary" id="diff" aria-live="polite"></p>
+    <button type="button" class="rest" id="rest" onclick="fillRest()">Resto alla tombola</button>
+    <button class="primary" id="ok">Salva importi</button>
+    <button type="button" class="text own" onclick="autoAmounts()">Usa divisione automatica</button></form>`,
   )
   balance()
 }
 function balance() {
-  const a = Array.from(modal.querySelectorAll('input'), (el) =>
-      Math.round(el.valueAsNumber * 100),
-    ),
-    d = total(data.game) - sum(a)
+  const a = labels.map((_, i) => cents($('#amount' + i).value))
+  const g = data.game,
+    t = total(g),
+    d = t - sum(a)
+  const invalidWin = t > 0 && a.some((v, i) => !v && g.wins[i].length)
   $('#diff').textContent = isNaN(d)
-    ? 'Completa gli importi'
+    ? 'Controlla gli importi · massimo due decimali'
     : d > 0
       ? 'Da assegnare · ' + euro(d)
       : d < 0
         ? 'In eccesso · ' + euro(-d)
-        : 'Totale corretto'
-  $('#ok').disabled = d !== 0
+        : invalidWin
+          ? 'Rimuovi prima il vincitore del premio a zero.'
+          : 'Totale corretto · ' + euro(t)
+  $('#rest').hidden = !(sum(a.slice(0, 4)) <= t && d !== 0)
+  $('#ok').disabled = d !== 0 || invalidWin
   return a
+}
+function fillRest() {
+  const rest = total(data.game) - sum(balance().slice(0, 4))
+  if (rest >= 0) $('#amount4').value = (rest / 100).toFixed(2).replace('.', ',')
+  balance()
+}
+function autoAmounts() {
+  const a = allocation(data.game)
+  if (
+    total(data.game) &&
+    a.some((v, i) => v === 0 && data.game.wins[i].length)
+  ) {
+    $('#diff').textContent =
+      'Un premio già assegnato diventerebbe zero. Correggi prima i vincitori.'
+    return
+  }
+  saveAmounts(a, false)
 }
 function applyAmounts(e) {
   e.preventDefault()
   const a = balance()
-  if (sum(a) !== total(data.game)) return
+  if (!$('#ok').disabled) saveAmounts(a, true)
+}
+function saveAmounts(a, custom) {
+  if (viewer) return
   data.game.amounts = a
+  data.game.custom = custom
   modal.close()
   save()
   render()
@@ -1073,7 +1255,7 @@ function finish() {
 }
 function archive() {
   const g = data.game
-  if (!g.active || !g.wins.every((w) => w.length)) return
+  if (!g.active || nextAward(g) !== -1) return
   data.past.unshift({
     ...structuredClone(g),
     session: data.session,
@@ -1085,12 +1267,7 @@ function archive() {
       minute: '2-digit',
     }),
   })
-  data.game = {
-    ...fresh(),
-    names: [...g.names],
-    cards: [...g.cards],
-    board: g.board,
-  }
+  data.game = nextTable(g)
   modal.close()
   save()
   go(1)

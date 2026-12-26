@@ -52,6 +52,7 @@ function disconnectLocal() {
   remember()
   statusLine('Solo qui')
   if (manage) history.replaceState(null, '', '/')
+  identify()
 }
 async function request(payload) {
   const response = await fetch('/api/live', {
@@ -106,7 +107,14 @@ async function push() {
     statusLine(dirty ? 'Aggiorno…' : 'In diretta')
   } catch (e) {
     if (room !== target) return
-    if (e.status === 409 || e.status === 403) {
+    if (e.status === 413 || e.status === 400) {
+      conflict = true
+      statusLine('Solo qui', true)
+      $('#warning').textContent =
+        e.status === 413
+          ? 'La serata supera lo spazio della diretta. I dati restano su questo dispositivo.'
+          : 'Il tavolo non è stato sincronizzato. I dati restano su questo dispositivo.'
+    } else if (e.status === 409 || e.status === 403) {
       conflict = true
       statusLine('Diretta sospesa', true)
       $('#warning').innerHTML =
@@ -142,6 +150,7 @@ async function broadcast() {
     remember()
     storeLocal()
     statusLine('In diretta')
+    identify()
     invite()
   } catch {
     statusLine('Non connesso', true)
@@ -187,7 +196,7 @@ async function copyLink() {
 }
 async function shareLink() {
   try {
-    await navigator.share({ title: 'Tombola in sei', url: $('#viewurl').value })
+    await navigator.share({ title: 'Tombola Live', url: $('#viewurl').value })
   } catch {}
 }
 async function stopLive() {
@@ -327,15 +336,22 @@ async function init() {
     statusLine('Collegamento…')
     try {
       const r = await request({ ...room, op: 'manage', version: -1 })
-      if (r.data.game.names.length === 6) {
+      if (r.data.game) {
         try {
           localStorage.setItem(
             adminKey(room.room),
             room.room + '.' + room.secret,
           )
-          localStorage.setItem('tombola.seat.' + room.room, '4')
+          localStorage.setItem(
+            'tombola.seat.' + room.room,
+            String(hostOf(r.data.game)),
+          )
           if (params.has('gestione'))
-            history.replaceState(null, '', personUrl(room.room, 4))
+            history.replaceState(
+              null,
+              '',
+              urlFor('live', room.room) + '&admin=1',
+            )
         } catch {
           warn()
         }
@@ -378,6 +394,7 @@ async function init() {
     if (
       result &&
       /^[0-5]{5}$/.test(result) &&
+      data.game.names.length === 6 &&
       !data.past.length &&
       !data.game.active
     ) {
