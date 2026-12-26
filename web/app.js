@@ -50,27 +50,57 @@ const fresh = (names = roster()) => ({
   amounts: null,
 })
 const params = new URLSearchParams(location.hash.slice(1))
-const view = params.get('live')
+// Keep the full random room ID in the fragment. No name or management key
+// belongs in the link copied by players.
+function roomCode(id) {
+  const bytes = id
+    .replaceAll('-', '')
+    .match(/../g)
+    .map((pair) => parseInt(pair, 16))
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll('+', '-')
+    .replaceAll('/', '_')
+    .slice(0, 22)
+}
+function readRound(hash) {
+  const m =
+    /^#partita\/([1-9]\d{0,4})-([1-9]\d{0,3})\/([A-Za-z0-9_-]{22})$/.exec(hash)
+  if (!m) return null
+  const hex = Array.from(
+    atob(m[3].replaceAll('-', '+').replaceAll('_', '/') + '=='),
+    (c) => c.charCodeAt(0).toString(16).padStart(2, '0'),
+  ).join('')
+  const id = hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5')
+  if (roomCode(id) !== m[3]) return null
+  return { id, night: Number(m[1]), round: Number(m[2]) }
+}
+function roundUrl(id, night, n) {
+  return location.origin + '/#partita/' + night + '-' + n + '/' + roomCode(id)
+}
+const requested = readRound(location.hash)
+const brokenRound = location.hash.startsWith('#partita/') && !requested
+const view = requested?.id || params.get('live')
 const adminKey = (id) => 'tombola.admin.' + id
 function savedManager() {
-  if (!view || (params.get('admin') !== '1' && params.get('io') !== '5'))
-    return null
+  if (!view || !/^[0-9a-f-]{36}$/i.test(view)) return null
   try {
     const saved = localStorage.getItem(adminKey(view))
     if (saved && saved.startsWith(view + '.')) return saved
-    // Reuse a private management link already opened on this browser.
-    const prefix = 'tombola.sei.2.' + view + '.'
+    // Include rooms first shared from the home screen and additional tables.
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)
-      if (!k?.startsWith(prefix) || !k.endsWith('.link')) continue
-      const entry = JSON.parse(localStorage.getItem(k))
-      if (entry?.room === view && entry.secret) return view + '.' + entry.secret
+      if (!k?.startsWith('tombola.sei.2') || !k.endsWith('.link')) continue
+      try {
+        const entry = JSON.parse(localStorage.getItem(k))
+        if (entry?.room === view && entry.secret)
+          return view + '.' + entry.secret
+      } catch {}
     }
   } catch {}
   return null
 }
 const manage = params.get('gestione') || savedManager()
-const viewer = params.has('live') && !manage
+const viewer = brokenRound || ((!!requested || params.has('live')) && !manage)
 let adminSeat = -1
 const key =
   'tombola.sei.2' +
@@ -434,9 +464,6 @@ function currentSeat() {
   return -1
 }
 let seat = currentSeat()
-function personUrl(id, i) {
-  return urlFor('live', id) + '&io=' + (i + 1)
-}
 function choosePlayer() {
   const g = data.game
   pop(
@@ -464,11 +491,6 @@ function selectSeat(i) {
   try {
     localStorage.setItem('tombola.seat.' + view, String(i))
   } catch {}
-  history.replaceState(
-    null,
-    '',
-    i < 0 ? urlFor('live', view) : personUrl(view, i),
-  )
   modal.close()
   render()
 }
@@ -520,39 +542,6 @@ function identify() {
       '</span><small class="admin-label">Admin</small></div>'
   }
 }
-function individualLinks() {
-  if (!room || viewer) return
-  pop(
-    'Link personali',
-    '<p class="sub">Tocca un nome per copiare il relativo link. Tutti vedono il tavolo, ciascuno con il proprio saldo in alto.</p><div class="panel">' +
-      data.game.names
-        .map(
-          (n, i) =>
-            '<button class="line choice" onclick="copyPersonal(' +
-            i +
-            ')">' +
-            chip(i) +
-            '<span class="grow">' +
-            esc(nameOf(data.game, i)) +
-            '</span><small>Copia link</small></button>',
-        )
-        .join('') +
-      '</div><p id="notice" role="status"></p><input hidden id="direct" class="link" readonly onclick="this.select()"><button class="text" onclick="invite()">Torna al QR comune</button>',
-  )
-}
-async function copyPersonal(i) {
-  const field = $('#direct')
-  field.hidden = false
-  field.value = personUrl(room.room, i)
-  try {
-    await navigator.clipboard.writeText(field.value)
-    $('#notice').textContent = 'Link di ' + nameOf(data.game, i) + ' copiato.'
-  } catch {
-    field.select()
-    $('#notice').textContent = 'Copia il link selezionato.'
-  }
-}
-
 function balanceTable(g, h) {
   const scores = players(scope === 'night' ? [g, ...h] : [g])
   const rows = scores
@@ -715,6 +704,7 @@ function boardView(g, h, closed = false) {
 
 function render() {
   identify()
+  showRound()
   const g = data.game,
     h = data.past.filter(
       (x) => (x.session || 1) === (historyOpen ? showing : data.session),
@@ -762,7 +752,7 @@ function render() {
     return
   }
   if (viewer) {
-    if (h.length) {
+    if (h.length && !waitingNext) {
       page.innerHTML = boardView(h[0], h.slice(1), true)
     } else
       page.innerHTML =

@@ -1418,6 +1418,25 @@
         min-width: 36px;
       }
     }
+    .table-id {
+      color: #155343;
+      background: #e4eee6;
+      font-size: clamp(13px, 3.8vw, 16px);
+      font-weight: 700;
+      text-align: center;
+      padding: 10px 6px;
+      border-radius: 12px;
+      margin: 0 0 12px;
+    }
+    dialog .table-id {
+      margin: 12px 0;
+    }
+    #modal .invite {
+      min-height: 52px;
+      background: var(--green);
+      color: white;
+      font-size: 16px;
+    }
   </style>
   <header>
     <div class="row logo">
@@ -1438,6 +1457,7 @@
       "
     ></div>
     <div id="bar" class="between"></div>
+    <div id="round" class="table-id" hidden></div>
     <div role="alert" id="warning"></div>
     <div id="personal"></div>
     <div id="page"></div>

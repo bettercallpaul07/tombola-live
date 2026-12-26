@@ -8,6 +8,77 @@ let room = null,
   conflict = false,
   ready = false
 const urlFor = (kind, value) => location.origin + '/#' + kind + '=' + value
+let checkedRound = false,
+  waitingNext = false
+function roundInfo() {
+  const id = room?.room || view
+  const completed = data.past.filter((x) => (x.session || 1) === data.session)
+  const n =
+    !data.game.active &&
+    completed.length &&
+    (viewer ? !waitingNext : historyOpen)
+      ? completed.length
+      : completed.length + 1
+  const label =
+    'Tavolo ' +
+    id.slice(0, 4).toUpperCase() +
+    ' · Serata ' +
+    data.session +
+    ' · Partita ' +
+    n
+  return { url: roundUrl(id, data.session, n), label, n, completed }
+}
+function showRound() {
+  const banner = $('#round')
+  banner.hidden = true
+  if (!ready || !(room || (viewer && view))) return
+  const first = !checkedRound
+  checkedRound = true
+  if (first && viewer && requested?.night === data.session && !data.game.active)
+    waitingNext = requested.round === roundInfo().completed.length + 1
+  if (data.game.active) waitingNext = false
+  const { label, url, n, completed } = roundInfo()
+  banner.textContent = label
+  banner.hidden = false
+  // Never leave a private key in an address that may get forwarded.
+  try {
+    if (
+      (viewer ||
+        params.has('gestione') ||
+        localStorage.getItem(adminKey(room.room)) ===
+          room.room + '.' + room.secret) &&
+      location.href !== url
+    )
+      history.replaceState(null, '', url)
+  } catch {}
+  if (!first || !requested) return
+  if (requested.night !== data.session || requested.round > n) {
+    banner.textContent =
+      'Il link era per un’altra partita. Ora sei qui · ' + label
+  } else if (requested.round < n) {
+    const result = completed[completed.length - requested.round]
+    if (result)
+      pop(
+        'Partita ' + requested.round + ' conclusa',
+        '<p class="sub">Serata ' +
+          data.session +
+          ' · Montepremi ' +
+          euro(total(result)) +
+          '</p><div class="panel">' +
+          prizeList(result) +
+          '</div><button class="primary" onclick="modal.close()">Vai alla partita ' +
+          n +
+          '</button>',
+      )
+  }
+}
+function rememberManager() {
+  try {
+    localStorage.setItem(adminKey(room.room), room.room + '.' + room.secret)
+  } catch {
+    warn()
+  }
+}
 function statusLine(label, error = false) {
   if (bar.dataset.state === label + '|' + !!room + '|' + error) return
   bar.dataset.state = label + '|' + !!room + '|' + error
@@ -51,7 +122,12 @@ function disconnectLocal() {
   conflict = false
   remember()
   statusLine('Solo qui')
-  if (manage) history.replaceState(null, '', '/')
+  $('#round').hidden = true
+  history.replaceState(
+    null,
+    '',
+    params.has('nuovo') ? urlFor('nuovo', params.get('nuovo')) : '/',
+  )
   identify()
 }
 async function request(payload) {
@@ -150,7 +226,9 @@ async function broadcast() {
     remember()
     storeLocal()
     statusLine('In diretta')
+    rememberManager()
     identify()
+    showRound()
     invite()
   } catch {
     statusLine('Non connesso', true)
@@ -165,21 +243,23 @@ async function broadcast() {
 }
 function invite() {
   if (!room || viewer) return
-  const url = urlFor('live', room.room)
+  const { url, label } = roundInfo()
   const qr = qrcode(0, 'M')
   qr.addData(url)
   qr.make()
   pop(
-    'Seguite la serata',
-    '<p class="sub">Inquadrate il QR o aprite il link. Chi lo riceve può vedere questa serata senza modificare i risultati.</p><div id="qr">' +
+    'Link della partita',
+    '<p class="table-id">' +
+      label +
+      '</p><p class="sub">Un solo link per tutti. Ognuno sceglie il proprio nome per vedere il saldo. Solo chi gestisce il tavolo può assegnare i premi.</p><div id="qr">' +
       qr.createSvgTag(5, 20) +
-      '</div><input class="link" id="viewurl" readonly aria-label="Link spettatori" value="' +
+      '</div><input class="link" id="viewurl" readonly aria-label="Link della partita" value="' +
       esc(url) +
-      '" onclick="this.select()"><div class="row" style="gap:8px"><button class="invite" onclick="copyLink()">Copia link</button>' +
+      '" onclick="this.select()"><div class="row" style="gap:8px"><button class="invite" onclick="copyLink()">Copia link partita</button>' +
       (navigator.share
         ? '<button class="invite" onclick="shareLink()">Condividi</button>'
         : '') +
-      '</div><p id="notice" role="status"></p><button class="text" style="margin:auto" onclick="individualLinks()">Link personali dei giocatori</button><details class="panel"><summary>Gestione privata</summary><div style="padding:0 12px 12px"><small>Solo per chi segna i premi. Conserva il link e usa un telefono alla volta.</small><input class="link" id="hosturl" aria-label="Link gestione" readonly onclick="this.select()" value="' +
+      '</div><p id="notice" role="status"></p><details class="panel"><summary>Accesso admin · non condividere</summary><div style="padding:0 12px 12px"><small>Conserva questo link privato per cambiare telefono o browser. Aprilo una volta per attivare i comandi su quel dispositivo.</small><input class="link" id="hosturl" aria-label="Link gestione" readonly onclick="this.select()" value="' +
       esc(urlFor('gestione', room.room + '.' + room.secret)) +
       '"><button class="text danger" onclick="stopLive()">Interrompi diretta</button></div></details><p class="sub">Il link scade dopo 7 giorni di inattività.</p>',
   )
@@ -188,7 +268,7 @@ async function copyLink() {
   const field = $('#viewurl')
   try {
     await navigator.clipboard.writeText(field.value)
-    $('#notice').textContent = 'Link spettatori copiato'
+    $('#notice').textContent = 'Link della partita copiato'
   } catch {
     field.select()
     $('#notice').textContent = 'Copia il testo selezionato.'
@@ -196,7 +276,11 @@ async function copyLink() {
 }
 async function shareLink() {
   try {
-    await navigator.share({ title: 'Tombola Live', url: $('#viewurl').value })
+    await navigator.share({
+      title: 'Tombola Live',
+      text: roundInfo().label,
+      url: $('#viewurl').value,
+    })
   } catch {}
 }
 async function stopLive() {
@@ -277,7 +361,7 @@ async function watchManager() {
 }
 if (!viewer) setInterval(watchManager, 2200)
 async function follow() {
-  if (busy || document.hidden) return
+  if (brokenRound || busy || document.hidden) return
   busy = true
   clearTimeout(timer)
   try {
@@ -303,6 +387,7 @@ async function follow() {
   } catch (e) {
     if (e.status === 404 || e.status === 400) {
       ready = false
+      $('#round').hidden = true
       nav.innerHTML = ''
       $('#personal').innerHTML = ''
       page.innerHTML =
@@ -318,6 +403,12 @@ async function follow() {
   timer = setTimeout(follow, 2000)
 }
 async function init() {
+  if (brokenRound) {
+    page.innerHTML =
+      '<div class="panel empty">Link incompleto. Chiedi di nuovo il link della partita.</div>'
+    statusLine('Link non valido', true)
+    return
+  }
   if (viewer) {
     statusLine('Collegamento…')
     page.innerHTML = '<p class="center">Carico la serata…</p>'
@@ -338,20 +429,11 @@ async function init() {
       const r = await request({ ...room, op: 'manage', version: -1 })
       if (r.data.game) {
         try {
-          localStorage.setItem(
-            adminKey(room.room),
-            room.room + '.' + room.secret,
-          )
+          rememberManager()
           localStorage.setItem(
             'tombola.seat.' + room.room,
             String(hostOf(r.data.game)),
           )
-          if (params.has('gestione'))
-            history.replaceState(
-              null,
-              '',
-              urlFor('live', room.room) + '&admin=1',
-            )
         } catch {
           warn()
         }
@@ -365,14 +447,19 @@ async function init() {
         remember()
         statusLine('In diretta')
       }
+      const finished = data.past.filter(
+        (x) => (x.session || 1) === data.session,
+      ).length
       historyOpen =
         !data.game.active &&
-        data.past.some((x) => (x.session || 1) === data.session)
+        finished > 0 &&
+        !(requested?.night === data.session && requested.round === finished + 1)
     } catch (e) {
       if (e.status === 403 || e.status === 400 || e.status === 404) {
         const id = room.room
         try {
-          localStorage.removeItem(adminKey(id))
+          if (localStorage.getItem(adminKey(id)) === id + '.' + room.secret)
+            localStorage.removeItem(adminKey(id))
           localStorage.removeItem(linkKey)
         } catch {}
         room = null
