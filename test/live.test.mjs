@@ -105,3 +105,46 @@ test('Il gateway inoltra solo al backend configurato', async (t) => {
     405,
   )
 })
+test('Tavolo personalizzato, nessun accesso in scrittura dal link pubblico', async () => {
+  const room = crypto.randomUUID(),
+    secret = crypto.randomUUID()
+  const send = async (op, data, key = secret) =>
+    live(
+      post({
+        room,
+        secret: op === 'view' ? undefined : key,
+        version: op === 'view' ? -1 : 1,
+        op,
+        data,
+      }),
+      db,
+    )
+  const g = {
+    ...game,
+    names: ['A', 'B', 'C'],
+    cards: [0, 1, 2],
+    cardPrice: 47,
+    boardPrice: 411,
+    host: 2,
+    amounts: [0, 50, 100, 150, 252],
+    active: true,
+    custom: true,
+    wins: [[], [1], [1], [0], [2]],
+  }
+  const data = { ...clean, game: g }
+  assert.equal((await send('open', data)).status, 200)
+  assert.deepEqual((await (await send('view')).json()).data, data)
+  assert.equal((await send('save', data, crypto.randomUUID())).status, 403)
+  for (const patch of [
+    { board: 3 },
+    { cardPrice: 48 },
+    { host: 3 },
+    { cardPrice: -1 },
+    { cards: [1, 2] },
+    { wins: [[3], [], [], [], []] },
+  ])
+    assert.equal(
+      (await send('save', { ...data, game: { ...g, ...patch } })).status,
+      400,
+    )
+})
