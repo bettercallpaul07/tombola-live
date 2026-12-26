@@ -1,15 +1,18 @@
 # Tombola Live
 
-Segnapremi per sei persone, con cartelle da 1 € e cartellone da 6 €. Permette di dividere i premi, conservare più partite e calcolare chi paga chi a fine serata. I saldi includono le quote della partita in corso.
+Segnapremi senza registrazione per gruppi da 2 a 90 persone. Ogni tavolo ha i propri partecipanti, prezzi e premi. Permette di dividere i premi, conservare più partite e calcolare chi paga chi a fine serata. I saldi includono le quote della partita in corso.
 
 ## Giocare
 
-1. Inserisci i nomi, imposta le cartelle e scegli il cartellone.
-2. Avvia la partita e scegli **Condividi in diretta**. Puoi inviare il link spettatori oppure mostrare il QR.
-3. Tocca un premio, scegli uno o più nomi e conferma. Per una correzione, riapri il premio.
-4. Salva la partita nello storico. **Nuova serata** azzera i saldi e archivia le partite concluse. **Azzera partita** rimuove i premi della sola partita in corso.
+1. Apri **Giocatori e costi**. Imposta il numero di persone, i prezzi in euro (anche zero) e il posto di cui vuoi vedere il saldo. Scrivi i nomi, imposta le cartelle e scegli a chi va il cartellone oppure rimuovilo.
+2. In **Premi** puoi accettare la divisione automatica, basata sulle estrazioni medie attese, oppure modificare gli importi. A montepremi positivo puoi escludere un premio mettendolo a zero. **Resto alla tombola** assegna alla tombola quanto rimane. Il totale deve corrispondere alle quote. Con entrambi i prezzi a zero si registrano i cinque premi senza denaro.
+3. Avvia la partita e scegli **Condividi in diretta**. Puoi inviare il link spettatori oppure mostrare il QR.
+4. Tocca un premio, scegli uno o più nomi e conferma. Per una correzione, riapri il premio.
+5. Salva la partita nello storico. **Nuova serata** azzera i saldi e archivia le partite concluse. **Azzera partita** rimuove i premi della sola partita in corso.
 
-Il quinto posto è quello evidenziato nella vista di gestione. I permessi dipendono dal link privato verificato dal server. Conserva quel link separatamente. Chi lo possiede può modificare i risultati. Il QR apre la diretta in lettura. I giocatori vedono i saldi degli altri partecipanti.
+Il posto scelto per il saldo è indipendente dai permessi di gestione. I permessi dipendono dal link privato verificato dal server. Conserva quel link separatamente. Chi lo possiede può modificare i risultati. Il QR apre la diretta in lettura. I giocatori vedono i saldi degli altri partecipanti.
+
+Le partite mantengono le tariffe con cui sono state giocate. Usa lo stesso nome per sommare i saldi di una persona nella serata. **Crea un altro tavolo** separa i dati sullo stesso dispositivo. Conserva l’indirizzo del tavolo per ritrovarlo.
 
 I tavoli condivisi scadono dopo sette giorni di inattività. Interrompere la diretta rimuove la copia condivisa, incluso lo storico. Il browser del gestore conserva una copia locale finché non vengono cancellati i dati del sito.
 
